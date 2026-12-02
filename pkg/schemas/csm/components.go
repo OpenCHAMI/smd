@@ -62,6 +62,7 @@ const (
 	TypeHSNAsic                  ComponentType = "HSNAsic"
 	TypeRouterFpga               ComponentType = "RouterFpga"
 	TypeRouterBMC                ComponentType = "RouterBMC"
+	TypeRouter                   ComponentType = "Router"
 	TypeHSNLink                  ComponentType = "HSNLink"
 	TypeHSNConnector             ComponentType = "HSNConnector"
 	TypeINVALID                  ComponentType = "INVALID"
@@ -105,6 +106,7 @@ func (ComponentType) JSONSchema() *jsonschema.Schema {
 			string(TypeHSNAsic),
 			string(TypeRouterFpga),
 			string(TypeRouterBMC),
+			string(TypeRouter),
 			string(TypeHSNLink),
 			string(TypeHSNConnector),
 			string(TypeINVALID),

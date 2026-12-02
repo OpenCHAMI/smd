@@ -9,7 +9,7 @@ require (
 	github.com/Cray-HPE/hms-go-http-lib v1.7.1
 	github.com/Cray-HPE/hms-msgbus v1.13.1
 	github.com/Cray-HPE/hms-securestorage v1.18.0
-	github.com/Cray-HPE/hms-xname v1.4.0
+	github.com/Cray-HPE/hms-xname v1.5.0
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/Masterminds/squirrel v1.5.4
 	github.com/OpenCHAMI/jwtauth/v5 v5.0.0-20240321222802-e6cb468a2a18

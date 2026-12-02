@@ -1435,6 +1435,7 @@ paths:
             - HSNAsic
             - RouterFpga
             - RouterBMC
+            - Router
             - HSNLink
             - HSNConnector
             - INVALID
@@ -11882,6 +11883,7 @@ definitions:
       - HSNAsic
       - RouterFpga
       - RouterBMC
+      - Router
       - HSNLink
       - HSNConnector
       - INVALID
@@ -12171,6 +12173,7 @@ parameters:
       - HSNAsic
       - RouterFpga
       - RouterBMC
+      - Router
       - HSNLink
       - HSNConnector
       - INVALID

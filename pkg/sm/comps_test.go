@@ -25,14 +25,36 @@ package sm
 import (
 	"fmt"
 	"reflect"
+	"testing"
+
 	base "github.com/Cray-HPE/hms-base/v2"
 	"github.com/Cray-HPE/hms-xname/xnametypes"
-	"testing"
 )
 
 //
 // Test component POST and PUT struct constructors
 //
+
+func TestRouterInventory(t *testing.T) {
+	const routerID = "x4900c0r1b0n0"
+	post, err := NewCompPost([]base.Component{{ID: "X4900C0R01B0N0", State: "empty"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := post.Components[0]; got.ID != routerID || got.Type != "Router" {
+		t.Fatalf("component = %s (%s), want %s (Router)", got.ID, got.Type, routerID)
+	}
+
+	const mac = "02:00:00:00:00:01"
+	const address = "192.0.2.10"
+	iface, err := NewCompEthInterfaceV2("", mac, routerID, []IPAddressMapping{{IPAddr: address}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if iface.CompID != routerID || iface.Type != "Router" || iface.MACAddr != mac || iface.IPAddrs[0].IPAddr != address {
+		t.Fatalf("unexpected Router EthernetInterface: %+v", iface)
+	}
+}
 
 func TestNewCompPost(t *testing.T) {
 	tests := []struct {
