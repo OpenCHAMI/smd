@@ -48,18 +48,14 @@ type Routes []Route
 func (s *SmD) NewRouter(publicRoutes []Route, protectedRoutes []Route) *chi.Mux {
 	// Setup logger
 	zerolog.TimeFieldFormat = zerolog.TimeFormatUnix
-	logger := zlog.Output(zerolog.ConsoleWriter{Out: os.Stderr})
 
 	// create router and use recommended middleware
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
 	router.Use(middleware.RealIP)
-	router.Use(s.skipProbeLogging(middleware.Logger))
-	router.Use(middleware.Logger)
 	router.Use(middleware.Recoverer)
 	router.Use(middleware.StripSlashes)
-	router.Use(s.skipProbeLogging(openchami_logger.OpenCHAMILogger(logger)))
-	router.Use(openchami_logger.OpenCHAMILogger(logger))
+	router.Use(s.skipProbeLogging)
 	router.NotFound(http.HandlerFunc(s.Logger(http.NotFoundHandler(), "NotFoundHandler").ServeHTTP))
 
 	router.Use(middleware.Timeout(60 * time.Second))
@@ -1011,16 +1007,19 @@ func (s *SmD) generateRoutes() Routes {
 	return append(s.generatePublicRoutes(), s.generateProtectedRoutes()...)
 }
 
-func (s *SmD) skipProbeLogging(nextMiddleware func(http.Handler) http.Handler) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		loggedHandler := nextMiddleware(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			isProbe := strings.HasSuffix(r.URL.Path, "/ready") || strings.HasSuffix(r.URL.Path, "/liveness")
-			if s.lgLvl < LOG_DEBUG && isProbe {
-				next.ServeHTTP(w, r)
-				return
-			}
-			loggedHandler.ServeHTTP(w, r)
-		})
-	}
+func (s *SmD) skipProbeLogging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.lgLvl < LOG_DEBUG &&
+			(strings.HasSuffix(r.URL.Path, "/ready") ||
+				strings.HasSuffix(r.URL.Path, "/liveness")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Chain both loggers only for non-probe requests (or when LOG_DEBUG is active)
+		middleware.Logger(
+			openchami_logger.OpenCHAMILogger(
+				zlog.Output(zerolog.ConsoleWriter{Out: os.Stderr}),
+			)(next),
+		).ServeHTTP(w, r)
+	})
 }
