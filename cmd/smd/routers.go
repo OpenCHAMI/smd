@@ -54,9 +54,11 @@ func (s *SmD) NewRouter(publicRoutes []Route, protectedRoutes []Route) *chi.Mux 
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
 	router.Use(middleware.RealIP)
+	router.Use(s.skipProbeLogging(middleware.Logger))
 	router.Use(middleware.Logger)
 	router.Use(middleware.Recoverer)
 	router.Use(middleware.StripSlashes)
+	router.Use(s.skipProbeLogging(openchami_logger.OpenCHAMILogger(logger)))
 	router.Use(openchami_logger.OpenCHAMILogger(logger))
 	router.NotFound(http.HandlerFunc(s.Logger(http.NotFoundHandler(), "NotFoundHandler").ServeHTTP))
 
@@ -1007,4 +1009,18 @@ func (s *SmD) generateProtectedRoutes() Routes {
 
 func (s *SmD) generateRoutes() Routes {
 	return append(s.generatePublicRoutes(), s.generateProtectedRoutes()...)
+}
+
+func (s *SmD) skipProbeLogging(nextMiddleware func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		loggedHandler := nextMiddleware(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			isProbe := strings.HasSuffix(r.URL.Path, "/ready") || strings.HasSuffix(r.URL.Path, "/liveness")
+			if s.lgLvl < LOG_DEBUG && isProbe {
+				next.ServeHTTP(w, r)
+				return
+			}
+			loggedHandler.ServeHTTP(w, r)
+		})
+	}
 }
