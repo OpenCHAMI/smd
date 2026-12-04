@@ -58,6 +58,28 @@ type Power struct {
 	PowerControlIDS []string `json:"power_control_ids,omitempty"`
 }
 
+// SerialConsoleConfig describes one serial-console protocol of a system, as
+// reported by magellan (from the Redfish ComputerSystem.SerialConsole object).
+type SerialConsoleConfig struct {
+	Port    int  `json:"port,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// ConsoleEntryCommand is a site extension, not part of Redfish: the command
+	// to run after logging in to reach the host serial console (for example
+	// "console com2" on a Dell iDRAC).
+	ConsoleEntryCommand string `json:"console_entry_command,omitempty"`
+}
+
+// SerialConsole holds the serial-console protocols of a system. Pointers let
+// "not reported" be told apart from "reported but disabled".
+type SerialConsole struct {
+	IPMI *SerialConsoleConfig `json:"ipmi,omitempty"`
+	// IMPI accepts the misspelled key that magellan has emitted for IPMI.
+	// It is used only when IPMI is absent.
+	IMPI   *SerialConsoleConfig `json:"impi,omitempty"`
+	SSH    *SerialConsoleConfig `json:"ssh,omitempty"`
+	Telnet *SerialConsoleConfig `json:"telnet,omitempty"`
+}
+
 type InventoryDetail struct {
 	URI                  string              `json:"uri,omitempty"`                  // URI of the BMC
 	UUID                 string              `json:"uuid,omitempty"`                 // UUID of Node
@@ -66,6 +88,7 @@ type InventoryDetail struct {
 	Name                 string              `json:"name,omitempty"`                 // Name of the Node
 	Model                string              `json:"model,omitempty"`                // Model of the Node
 	Serial               string              `json:"serial,omitempty"`               // Serial number of the Node
+	SerialConsole        *SerialConsole      `json:"serial_console,omitempty"`       // Serial console of the Node
 	BiosVersion          string              `json:"bios_version,omitempty"`         // Version of the BIOS
 	EthernetInterfaces   []EthernetInterface `json:"ethernet_interfaces,omitempty"`  // Ethernet interfaces of the Node
 	NetworkInterfaces    []NetworkInterface  `json:"network_interfaces,omitempty"`   // Network interfaces of the Node
