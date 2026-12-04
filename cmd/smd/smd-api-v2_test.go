@@ -65,3 +65,27 @@ func TestParseRedfishEndpointDataV2SerialConsole(t *testing.T) {
 		})
 	}
 }
+
+// Dell XE8712 lists an empty HGX_BMC_0 manager next to iDRAC.Embedded.1; the
+// BMC endpoint must come from the iDRAC whatever the order.
+func TestParseRedfishEndpointDataV2Managers(t *testing.T) {
+	payload := `{"ID": "x7000c0s35b0", "FQDN": "10.41.0.41", "MACAddr": "b4:e9:b8:ff:f5:52", "SchemaVersion": 1,
+	  "Managers": [
+	    {"uri": "/redfish/v1/Managers/iDRAC.Embedded.1", "command_shell": ["SSH"],
+	     "ethernet_interfaces": [{"mac": "b4:e9:b8:ff:f5:52", "ip": "10.41.0.41"}]},
+	    {"uri": "/redfish/v1/Managers/HGX_BMC_0", "command_shell": []}]}`
+	results.InsertComponent.Return.err = nil
+	results.InsertCompEthInterface.Return.err = nil
+	results.UpsertCompEndpoints.Return.err = nil
+	if err := s.parseRedfishEndpointDataV2(httptest.NewRecorder(), []byte(payload), false); err != nil {
+		t.Fatal(err)
+	}
+	bmc := results.UpsertCompEndpoints.Input.ceps.ComponentEndpoints[0]
+	if bmc.OdataID != "/redfish/v1/Managers/iDRAC.Embedded.1" {
+		t.Errorf("expected the iDRAC manager, got %s", bmc.OdataID)
+	}
+	expected := []rf.CommandConnectType{rf.CommandConnectSSH}
+	if cs := bmc.RedfishManagerInfo.CommandShell; cs == nil || !reflect.DeepEqual(expected, cs.ConnectTypesSupported) {
+		t.Errorf("expected CommandShell with %v, got %+v", expected, cs)
+	}
+}

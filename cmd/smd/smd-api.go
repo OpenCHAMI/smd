@@ -2999,6 +2999,11 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 
 		// create a new ethernet interface with reference to the component above
 		createCompEthInterfacesV2(component, manager.EthernetInterfaces)
+		// All managers share one component endpoint (root.ID), skip empty
+		// ones, e.g. HGX_BMC_0 on Dell XE8712, so they do not overwrite it.
+		if len(manager.CommandShell) == 0 && len(manager.EthernetInterfaces) == 0 {
+			continue
+		}
 
 		managerActions := &rf.ManagerActions{
 			ManagerReset: rf.ActionReset{
