@@ -2999,6 +2999,11 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 
 		// create a new ethernet interface with reference to the component above
 		createCompEthInterfacesV2(component, manager.EthernetInterfaces)
+		// All managers share one component endpoint (root.ID), skip empty
+		// ones, e.g. HGX_BMC_0 on Dell XE8712, so they do not overwrite it.
+		if len(manager.CommandShell) == 0 && len(manager.EthernetInterfaces) == 0 {
+			continue
+		}
 
 		managerActions := &rf.ManagerActions{
 			ManagerReset: rf.ActionReset{
@@ -3133,6 +3138,7 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 						PowerURL: powerURL,
 						PowerCtl: powerControls,
 					},
+					SerialConsole: serialConsoleFromInventory(system.SerialConsole),
 				},
 			}
 
@@ -3166,6 +3172,43 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 	}
 
 	return nil
+}
+
+// serialConsoleFromInventory converts the serial console of a V2 (magellan)
+// inventory system into the Redfish form stored on the node's component
+// endpoint. It returns nil when no protocol is given, so payloads without
+// serial-console data are stored as before.
+func serialConsoleFromInventory(sc *schemas.SerialConsole) *rf.SerialConsole {
+	if sc == nil {
+		return nil
+	}
+
+	convert := func(c *schemas.SerialConsoleConfig) *rf.SerialConsoleProtocol {
+		if c == nil {
+			return nil
+		}
+		return &rf.SerialConsoleProtocol{
+			ServiceEnabled:      c.Enabled,
+			Port:                c.Port,
+			ConsoleEntryCommand: c.ConsoleEntryCommand,
+		}
+	}
+
+	ipmi := sc.IPMI
+	if ipmi == nil {
+		ipmi = sc.IMPI
+	}
+
+	out := &rf.SerialConsole{
+		IPMI:   convert(ipmi),
+		SSH:    convert(sc.SSH),
+		Telnet: convert(sc.Telnet),
+	}
+	if out.IPMI == nil && out.SSH == nil && out.Telnet == nil {
+		return nil
+	}
+
+	return out
 }
 
 type PDUInventoryPayload struct {
