@@ -36,6 +36,14 @@ func TestParseRedfishEndpointDataV2SerialConsole(t *testing.T) {
 		serialConsole string
 		expected      *rf.SerialConsole
 	}{{
+		name:          "absent serial console remains nil",
+		serialConsole: ``,
+		expected:      nil,
+	}, {
+		name:          "empty serial console object remains nil",
+		serialConsole: `, "serial_console": {}`,
+		expected:      nil,
+	}, {
 		name:          "ssh with console entry command",
 		serialConsole: `, "serial_console": {"ssh": {"enabled": true, "port": 22, "console_entry_command": "console com2"}}`,
 		expected: &rf.SerialConsole{
@@ -47,6 +55,18 @@ func TestParseRedfishEndpointDataV2SerialConsole(t *testing.T) {
 		expected: &rf.SerialConsole{
 			IPMI: &rf.SerialConsoleProtocol{ServiceEnabled: true, Port: 623},
 		},
+	}, {
+		name:          "ipmi takes precedence over impi",
+		serialConsole: `, "serial_console": {"ipmi": {"enabled": true, "port": 623}, "impi": {"enabled": false, "port": 999}}`,
+		expected: &rf.SerialConsole{
+			IPMI: &rf.SerialConsoleProtocol{ServiceEnabled: true, Port: 623},
+		},
+	}, {
+		name:          "telnet protocol",
+		serialConsole: `, "serial_console": {"telnet": {"enabled": true, "port": 23}}`,
+		expected: &rf.SerialConsole{
+			Telnet: &rf.SerialConsoleProtocol{ServiceEnabled: true, Port: 23},
+		},
 	}}
 
 	for _, test := range tests {
@@ -55,12 +75,85 @@ func TestParseRedfishEndpointDataV2SerialConsole(t *testing.T) {
 			  "Systems": [{"uri": "/redfish/v1/Systems/System.Embedded.1", "uuid": "u1"` + test.serialConsole + `}]}`
 			results.InsertComponent.Return.err = nil
 			results.UpsertCompEndpoint.Return.err = nil
+			results.UpsertCompEndpoint.Input.cep = nil
 			if err := s.parseRedfishEndpointDataV2(httptest.NewRecorder(), []byte(payload), false); err != nil {
 				t.Fatal(err)
+			}
+			if results.UpsertCompEndpoint.Input.cep == nil {
+				t.Fatal("expected UpsertCompEndpoint to be called")
 			}
 			got := results.UpsertCompEndpoint.Input.cep.RedfishSystemInfo.SerialConsole
 			if !reflect.DeepEqual(test.expected, got) {
 				t.Errorf("expected %+v, got %+v", test.expected, got)
+			}
+		})
+	}
+}
+
+func TestParseRedfishEndpointDataV2Managers(t *testing.T) {
+	tests := []struct {
+		name          string
+		payload       string
+		expectedOdata string
+		expectedShell []rf.CommandConnectType
+	}{{
+		name: "sole empty manager is kept",
+		payload: `{"ID": "x7000c0s35b0", "FQDN": "10.41.0.41", "SchemaVersion": 1,
+		  "Managers": [
+		    {"uri": "/redfish/v1/Managers/iDRAC.Embedded.1", "actions": ["GracefulRestart"]}]}`,
+		expectedOdata: "/redfish/v1/Managers/iDRAC.Embedded.1",
+		expectedShell: []rf.CommandConnectType{},
+	}, {
+		name: "primary manager wins over trailing empty auxiliary manager",
+		payload: `{"ID": "x7000c0s35b0", "FQDN": "10.41.0.41", "MACAddr": "b4:e9:b8:ff:f5:52", "SchemaVersion": 1,
+		  "Managers": [
+		    {"uri": "/redfish/v1/Managers/iDRAC.Embedded.1", "command_shell": ["SSH"],
+		     "ethernet_interfaces": [{"mac": "b4:e9:b8:ff:f5:52", "ip": "10.41.0.41"}]},
+		    {"uri": "/redfish/v1/Managers/HGX_BMC_0", "command_shell": []}]}`,
+		expectedOdata: "/redfish/v1/Managers/iDRAC.Embedded.1",
+		expectedShell: []rf.CommandConnectType{rf.CommandConnectSSH},
+	}, {
+		name: "primary manager wins via MAC/FQDN over trailing auxiliary manager with internal usb0",
+		payload: `{"ID": "x7000c0s35b0", "FQDN": "10.41.0.41", "MACAddr": "b4:e9:b8:ff:f5:52", "SchemaVersion": 1,
+		  "Managers": [
+		    {"uri": "/redfish/v1/Managers/iDRAC.Embedded.1", "command_shell": ["SSH"],
+		     "ethernet_interfaces": [{"mac": "B4:E9:B8:FF:F5:52", "ip": "10.41.0.41"}]},
+		    {"uri": "/redfish/v1/Managers/HGX_BMC_0", "command_shell": [],
+		     "ethernet_interfaces": [{"uri": "/redfish/v1/Managers/HGX_BMC_0/EthernetInterfaces/usb0", "mac": "aa:bb:cc:dd:ee:ff", "ip": "172.31.13.251"}]}]}`,
+		expectedOdata: "/redfish/v1/Managers/iDRAC.Embedded.1",
+		expectedShell: []rf.CommandConnectType{rf.CommandConnectSSH},
+	}, {
+		name: "system links.managers disambiguates without MAC or FQDN match",
+		payload: `{"ID": "x7000c0s35b0", "FQDN": "10.41.0.41", "SchemaVersion": 1,
+		  "Managers": [
+		    {"uri": "https://10.41.0.41/redfish/v1/Managers/HGX_BMC_0", "command_shell": ["SSH"]},
+		    {"uri": "https://10.41.0.41/redfish/v1/Managers/iDRAC.Embedded.1", "command_shell": ["SSH", "IPMI"]}],
+		  "Systems": [
+		    {"uri": "/redfish/v1/Systems/System.Embedded.1", "uuid": "u1",
+		     "links": {"managers": ["/redfish/v1/Managers/iDRAC.Embedded.1"]}}]}`,
+		expectedOdata: "/redfish/v1/Managers/iDRAC.Embedded.1",
+		expectedShell: []rf.CommandConnectType{rf.CommandConnectSSH, rf.CommandConnectIPMI},
+	}}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			results.InsertComponent.Return.err = nil
+			results.InsertCompEthInterface.Return.err = nil
+			results.UpsertCompEndpoints.Return.err = nil
+			results.UpsertCompEndpoint.Return.err = nil
+			results.UpsertCompEndpoints.Input.ceps = nil
+			if err := s.parseRedfishEndpointDataV2(httptest.NewRecorder(), []byte(test.payload), false); err != nil {
+				t.Fatal(err)
+			}
+			if results.UpsertCompEndpoints.Input.ceps == nil || len(results.UpsertCompEndpoints.Input.ceps.ComponentEndpoints) == 0 {
+				t.Fatal("expected BMC ComponentEndpoint to be upserted")
+			}
+			bmc := results.UpsertCompEndpoints.Input.ceps.ComponentEndpoints[0]
+			if bmc.OdataID != test.expectedOdata {
+				t.Errorf("expected manager %s, got %s", test.expectedOdata, bmc.OdataID)
+			}
+			if cs := bmc.RedfishManagerInfo.CommandShell; cs == nil || !reflect.DeepEqual(test.expectedShell, cs.ConnectTypesSupported) {
+				t.Errorf("expected CommandShell with %v, got %+v", test.expectedShell, cs)
 			}
 		})
 	}

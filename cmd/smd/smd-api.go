@@ -2970,8 +2970,56 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 		}
 	}
 
-	// iterate over all of the managers to create NodeBMC components and component endpoints
-	for _, manager := range root.Managers {
+	// selectPrimaryManager picks the single Manager that represents this
+	// RedfishEndpoint's NodeBMC (root.ID). SMD stores one Manager
+	// ComponentEndpoint per RedfishEndpoint xname, so when a BMC exposes
+	// auxiliary managers (e.g. HGX_BMC_0 alongside iDRAC.Embedded.1) we select
+	// the primary manager rather than letting the last entry overwrite it.
+	selectPrimaryManager := func() Manager {
+		// Always keep the sole manager, even if it has no shell or NICs.
+		if len(root.Managers) == 1 {
+			return root.Managers[0]
+		}
+		// Prefer the manager whose network interface matches this RedfishEndpoint.
+		rootMAC := rf.NormalizeMACIfValid(root.MACAddr)
+		for _, m := range root.Managers {
+			for _, eth := range m.EthernetInterfaces {
+				if rootMAC != "" && rf.NormalizeMACIfValid(eth.MAC) == rootMAC {
+					return m
+				}
+				if root.FQDN != "" && eth.IP == root.FQDN {
+					return m
+				}
+			}
+		}
+		// Next, prefer a manager referenced by a System's Links.Managers (ManagedBy).
+		linkedManagers := make(map[string]struct{})
+		for _, sys := range root.Systems {
+			if sys.Links != nil {
+				for _, uri := range sys.Links.Managers {
+					linkedManagers[NormalizeURLPath(uri)] = struct{}{}
+				}
+			}
+		}
+		if len(linkedManagers) > 0 {
+			for _, m := range root.Managers {
+				if _, ok := linkedManagers[m.URI]; ok {
+					return m
+				}
+			}
+		}
+		// Fall back to the first manager with a command shell or NICs, else the first entry.
+		for _, m := range root.Managers {
+			if len(m.CommandShell) > 0 || len(m.EthernetInterfaces) > 0 {
+				return m
+			}
+		}
+		return root.Managers[0]
+	}
+
+	// Create the NodeBMC component and component endpoint for the primary manager
+	if len(root.Managers) > 0 {
+		manager := selectPrimaryManager()
 		var (
 			enabled   = true
 			component = base.Component{
@@ -3038,8 +3086,6 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 			// matching error handling
 			return fmt.Errorf("failed to upsert %d component endpoints(s): %w", rowsAffected, err)
 		}
-
-		createCompEthInterfacesV2(component, manager.EthernetInterfaces)
 	}
 
 	// iterate over all of the systems to create components and component endpoints
