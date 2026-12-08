@@ -108,6 +108,49 @@ func TestBuildLegacyProtectedAuthMiddlewareRejectsMissingToken(t *testing.T) {
 	}
 }
 
+func TestFetchJWKSFromURLReturnsJWKS(t *testing.T) {
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("failed to generate RSA key: %v", err)
+	}
+
+	kid := rsaThumbprint(t, &privateKey.PublicKey)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(smdTestJWKSJSON(t, kid, &privateKey.PublicKey))
+	}))
+	defer server.Close()
+
+	got, err := fetchJWKSFromURL(server.URL, newHTTPClient())
+	if err != nil {
+		t.Fatalf("expected JWKS fetch to succeed, got error: %v", err)
+	}
+
+	var jwks struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
+	if err := json.Unmarshal(got, &jwks); err != nil {
+		t.Fatalf("failed to decode fetched JWKS: %v", err)
+	}
+	if len(jwks.Keys) != 1 {
+		t.Fatalf("expected one JWKS key, got %d", len(jwks.Keys))
+	}
+}
+
+func TestFetchJWKSFromURLRejectsNonOKResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "upstream unavailable", http.StatusBadGateway)
+	}))
+	defer server.Close()
+
+	_, err := fetchJWKSFromURL(server.URL, newHTTPClient())
+	if err == nil {
+		t.Fatal("expected non-OK JWKS response to fail")
+	}
+	if !strings.Contains(err.Error(), "status code: 502") {
+		t.Fatalf("expected response status in error, got %v", err)
+	}
+}
+
 func TestExtractScopesFromClaims(t *testing.T) {
 	claims := map[string]any{
 		"scp":   []any{"alpha", 42, "beta"},
