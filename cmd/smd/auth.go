@@ -15,7 +15,7 @@ import (
 
 	jwtauth "github.com/OpenCHAMI/jwtauth/v5"
 	jwtv5 "github.com/golang-jwt/jwt/v5"
-	"github.com/lestrrat-go/jwx/v2/jwk"
+	"github.com/jwx-go/jwkfetch/v4"
 	openchami_authenticator "github.com/openchami/chi-middleware/auth"
 	"github.com/openchami/tokensmith/pkg/authn"
 	"github.com/openchami/tokensmith/pkg/authz"
@@ -587,7 +587,10 @@ func newHTTPClient() *http.Client {
 func fetchJWKSFromURL(url string, client *http.Client) ([]byte, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	set, err := jwk.Fetch(ctx, url, jwk.WithHTTPClient(client))
+	fetcher := jwkfetch.NewClient(
+		jwkfetch.WithHTTPClient(jwkfetch.WrapHTTPClientDefaults(client)),
+	)
+	set, err := fetcher.Fetch(ctx, url)
 	if err != nil {
 		msg := "%w"
 
