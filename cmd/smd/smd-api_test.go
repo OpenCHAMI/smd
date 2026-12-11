@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"reflect"
 	"strconv"
 	"strings"
@@ -11149,6 +11150,81 @@ func TestParseRedfishEndpointDataV2IDNormalization(t *testing.T) {
 				if normalizedID != strings.ToLower(normalizedID) {
 					t.Errorf("Normalized ID should be lowercase: '%s'", normalizedID)
 				}
+			}
+		})
+	}
+}
+
+// TestExtractSystemIDFromURI tests the logic for extracting and normalizing
+// system IDs from Redfish URIs, which is used in parseRedfishEndpointDataV2
+// to create correct component IDs.
+func TestExtractSystemIDFromURI(t *testing.T) {
+	tests := []struct {
+		name          string
+		uri           string
+		expectedID    string
+		expectedNID   string
+		shouldHaveNID bool
+	}{
+		{
+			name:          "standard node xname in URI",
+			uri:           "https://openchami-test.osc.edu/redfish/v1/Systems/x04c04s01b0n61",
+			expectedID:    "x4c4s1b0n61",
+			expectedNID:   "61",
+			shouldHaveNID: true,
+		},
+		{
+			name:          "different node number",
+			uri:           "https://example.com/redfish/v1/Systems/x0c0s27b0n123",
+			expectedID:    "x0c0s27b0n123", // NormalizeHMSCompID preserves some leading zeros
+			expectedNID:   "123",
+			shouldHaveNID: true,
+		},
+		{
+			name:          "single digit node number",
+			uri:           "https://example.com/redfish/v1/Systems/x01c01s01b0n1",
+			expectedID:    "x1c1s1b0n1",
+			expectedNID:   "1",
+			shouldHaveNID: true,
+		},
+		{
+			name:          "URI with trailing slash",
+			uri:           "https://example.com/redfish/v1/Systems/x04c04s01b0n61/",
+			expectedID:    "x4c4s1b0n61",
+			expectedNID:   "61",
+			shouldHaveNID: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Extract system ID from URI (same logic as in parseRedfishEndpointDataV2)
+			systemID := path.Base(tt.uri)
+			systemID = xnametypes.NormalizeHMSCompID(systemID)
+
+			// Extract NID from system ID
+			var nid string
+			hasNID := false
+			if strings.Contains(systemID, "n") {
+				parts := strings.SplitN(systemID, "n", 2)
+				if len(parts) == 2 {
+					nid = parts[1]
+					hasNID = true
+				}
+			}
+
+			// Verify system ID
+			if systemID != tt.expectedID {
+				t.Errorf("Expected system ID '%s', got '%s'", tt.expectedID, systemID)
+			}
+
+			// Verify NID extraction
+			if hasNID != tt.shouldHaveNID {
+				t.Errorf("Expected hasNID=%v, got %v", tt.shouldHaveNID, hasNID)
+			}
+
+			if hasNID && nid != tt.expectedNID {
+				t.Errorf("Expected NID '%s', got '%s'", tt.expectedNID, nid)
 			}
 		})
 	}
