@@ -26,10 +26,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"reflect"
 	"strconv"
 	"strings"
@@ -39,8 +41,10 @@ import (
 	compcreds "github.com/Cray-HPE/hms-compcredentials"
 	sstorage "github.com/Cray-HPE/hms-securestorage"
 	"github.com/Cray-HPE/hms-xname/xnametypes"
+	"github.com/openchami/schemas/schemas/csm"
 	"github.com/openchami/smd/v2/internal/hmsds"
 	rf "github.com/openchami/smd/v2/pkg/redfish"
+	"github.com/openchami/smd/v2/pkg/schemas"
 	stest "github.com/openchami/smd/v2/pkg/sharedtest"
 	"github.com/openchami/smd/v2/pkg/sm"
 
@@ -11043,5 +11047,185 @@ func TestDoPowerMapPut(t *testing.T) {
 		if bytes.Compare(test.expectedResp, w.Body.Bytes()) != 0 {
 			t.Errorf("Test %v Failed: Expected body is '%v'; Received '%v'", i, string(test.expectedResp), w.Body)
 		}
+	}
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Test for ID normalization in parseRedfishEndpointDataV2
+///////////////////////////////////////////////////////////////////////////////
+
+// TestParseRedfishEndpointDataV2IDNormalization tests that the root.ID is properly
+// normalized to match the normalized ID used when inserting the RedfishEndpoint.
+// This prevents foreign key constraint violations when creating ComponentEndpoints.
+func TestParseRedfishEndpointDataV2IDNormalization(t *testing.T) {
+	// Test cases with different ID formats that should all normalize to the same value
+	// Note: NormalizeHMSCompID lowercases and removes leading zeros from numeric segments
+	tests := []struct {
+		name            string
+		inputID         string
+		expectedID      string
+		shouldNormalize bool
+	}{
+		{
+			name:            "already normalized xname",
+			inputID:         "x04c04s01b0",
+			expectedID:      "x4c4s1b0", // NormalizeHMSCompID removes leading zeros
+			shouldNormalize: true,
+		},
+		{
+			name:            "uppercase xname",
+			inputID:         "X04C04S01B0",
+			expectedID:      "x4c4s1b0",
+			shouldNormalize: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Create a minimal JSON payload similar to what would be sent to the API
+			jsonPayload := fmt.Sprintf(`{
+				"ID": "%s",
+				"Type": "NodeBMC",
+				"UUID": "5d813234-ad2c-4c96-bf8a-b05fed30b94c",
+				"MACAddr": "c4:5a:b1:b9:12:39",
+				"IPAddress": "10.7.4.13",
+				"SchemaVersion": 1,
+				"Managers": [{
+					"uri": "/redfish/v1/Managers/x04c04s01b0",
+					"uuid": "5d813234-ad2c-4c96-bf8a-b05fed30b94c",
+					"name": "x04c04s01b0",
+					"ethernet_interfaces": [{
+						"mac": "c4:5a:b1:b9:12:39",
+						"ip": "10.7.4.13",
+						"name": "x04c04s01b0",
+						"description": "Interface for BMC x04c04s01b0"
+					}],
+					"actions": null,
+					"description": "",
+					"type": "NodeBMC"
+				}],
+				"Systems": []
+			}`, tt.inputID)
+
+			// Unmarshal into the same Root struct used by parseRedfishEndpointDataV2
+			// The structs are local to parseRedfishEndpointDataV2 and should likely
+			// be defined in the package so tests don't need to re-define the structs
+			type Manager struct {
+				URI                string                      `json:"uri,omitempty"`
+				UUID               string                      `json:"uuid,omitempty"`
+				Name               string                      `json:"name,omitempty"`
+				Description        string                      `json:"description,omitempty"`
+				Model              string                      `json:"model,omitempty"`
+				Type               string                      `json:"type,omitempty"`
+				FirmwareVersion    string                      `json:"firmware_version,omitempty"`
+				EthernetInterfaces []schemas.EthernetInterface `json:"ethernet_interfaces,omitempty"`
+				Actions            []string                    `json:"actions,omitempty"`
+				CommandShell       []string                    `json:"command_shell,omitempty"`
+			}
+
+			type Root struct {
+				csm.RedfishEndpoint
+				Systems  []schemas.InventoryDetail `json:"Systems"`
+				Managers []Manager                 `json:"Managers"`
+			}
+
+			var root Root
+			err := json.Unmarshal([]byte(jsonPayload), &root)
+			if err != nil {
+				t.Fatalf("Failed to unmarshal JSON: %v", err)
+			}
+
+			// Apply the same normalization that was added to fix the issue
+			normalizedID := xnametypes.NormalizeHMSCompID(root.ID)
+
+			// Verify the ID is normalized correctly
+			if normalizedID != tt.expectedID {
+				t.Errorf("Expected normalized ID '%s', got '%s'", tt.expectedID, normalizedID)
+			}
+
+			// Verify that the normalized ID matches what would be used for RedfishEndpoint insertion
+			// This simulates what happens in NewRedfishEPDescription
+			if tt.shouldNormalize {
+				// The normalized ID should be lowercase
+				if normalizedID != strings.ToLower(normalizedID) {
+					t.Errorf("Normalized ID should be lowercase: '%s'", normalizedID)
+				}
+			}
+		})
+	}
+}
+
+// TestExtractSystemIDFromURI tests the logic for extracting and normalizing
+// system IDs from Redfish URIs, which is used in parseRedfishEndpointDataV2
+// to create correct component IDs.
+func TestExtractSystemIDFromURI(t *testing.T) {
+	tests := []struct {
+		name          string
+		uri           string
+		expectedID    string
+		expectedNID   string
+		shouldHaveNID bool
+	}{
+		{
+			name:          "standard node xname in URI",
+			uri:           "https://openchami-test.osc.edu/redfish/v1/Systems/x04c04s01b0n61",
+			expectedID:    "x4c4s1b0n61",
+			expectedNID:   "61",
+			shouldHaveNID: true,
+		},
+		{
+			name:          "different node number",
+			uri:           "https://example.com/redfish/v1/Systems/x0c0s27b0n123",
+			expectedID:    "x0c0s27b0n123", // NormalizeHMSCompID preserves some leading zeros
+			expectedNID:   "123",
+			shouldHaveNID: true,
+		},
+		{
+			name:          "single digit node number",
+			uri:           "https://example.com/redfish/v1/Systems/x01c01s01b0n1",
+			expectedID:    "x1c1s1b0n1",
+			expectedNID:   "1",
+			shouldHaveNID: true,
+		},
+		{
+			name:          "URI with trailing slash",
+			uri:           "https://example.com/redfish/v1/Systems/x04c04s01b0n61/",
+			expectedID:    "x4c4s1b0n61",
+			expectedNID:   "61",
+			shouldHaveNID: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Extract system ID from URI (same logic as in parseRedfishEndpointDataV2)
+			systemID := path.Base(tt.uri)
+			systemID = xnametypes.NormalizeHMSCompID(systemID)
+
+			// Extract NID from system ID
+			var nid string
+			hasNID := false
+			if strings.Contains(systemID, "n") {
+				parts := strings.SplitN(systemID, "n", 2)
+				if len(parts) == 2 {
+					nid = parts[1]
+					hasNID = true
+				}
+			}
+
+			// Verify system ID
+			if systemID != tt.expectedID {
+				t.Errorf("Expected system ID '%s', got '%s'", tt.expectedID, systemID)
+			}
+
+			// Verify NID extraction
+			if hasNID != tt.shouldHaveNID {
+				t.Errorf("Expected hasNID=%v, got %v", tt.shouldHaveNID, hasNID)
+			}
+
+			if hasNID && nid != tt.expectedNID {
+				t.Errorf("Expected NID '%s', got '%s'", tt.expectedNID, nid)
+			}
+		})
 	}
 }

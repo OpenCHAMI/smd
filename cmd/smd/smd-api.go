@@ -2855,6 +2855,11 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 		return fmt.Errorf("failed to unmarshal Redfish data: %v", err)
 	}
 
+	// Normalize the ID to ensure it matches the normalized ID used when
+	// inserting the RedfishEndpoint. This prevents foreign key constraint
+	// violations when creating ComponentEndpoints that reference the RedfishEndpoint.
+	root.ID = xnametypes.NormalizeHMSCompID(root.ID)
+
 	s.lg.Printf("Normalizing Redfish URIs to relative paths...")
 
 	for i := range root.Systems {
@@ -3044,7 +3049,6 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 
 	// iterate over all of the systems to create components and component endpoints
 	knownCEs := make(map[string]string)
-	ceNum := 0
 	for _, system := range root.Systems {
 		// use map to store known component endpoints by UUID to avoid adding duplicates
 		if _, gotten := knownCEs[system.UUID]; !gotten {
@@ -3060,20 +3064,25 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 				}
 			}
 
+			// Extract the system ID from the URI path (e.g., "/redfish/v1/Systems/x04c04s01b0n61" -> "x04c04s01b0n61")
+			systemID := path.Base(system.URI)
+			// Normalize the system ID to match the format used for RedfishEndpoint
+			systemID = xnametypes.NormalizeHMSCompID(systemID)
+
+			// Extract NID from the system ID if it's a node xname (e.g., "x4c4s1b0n61" -> 61)
 			var nid json.Number
-			nidJNum, err := json.Marshal(ceNum + 1)
-			if err != nil {
-				s.Log(LOG_NOTICE, "failed to marshal NID %d into json: %v", ceNum+1, err)
-			} else {
-				err = json.Unmarshal(nidJNum, &nid)
-				if err != nil {
-					s.Log(LOG_NOTICE, "failed to unmarshal NID %d into json.Number: %v", ceNum+1, err)
+			nidStr := ""
+			if strings.Contains(systemID, "n") {
+				parts := strings.SplitN(systemID, "n", 2)
+				if len(parts) == 2 {
+					nidStr = parts[1]
+					nid = json.Number(nidStr)
 				}
 			}
 
 			enabled := true
 			component := base.Component{
-				ID:      root.ID + fmt.Sprintf("n%d", ceNum),
+				ID:      systemID,
 				NID:     nid,
 				State:   "On",
 				Type:    xnametypes.Node.String(),
@@ -3113,7 +3122,7 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 
 			componentEndpoint := sm.ComponentEndpoint{
 				ComponentDescription: rf.ComponentDescription{
-					ID:             root.ID + fmt.Sprintf("n%d", ceNum),
+					ID:             systemID,
 					Type:           xnametypes.Node.String(),
 					RedfishType:    rf.ComputerSystemType, // TODO: need to get the RF type
 					RedfishSubtype: system.SystemType,     // TODO: need to get the RF subtype (SystemType)
@@ -3139,7 +3148,6 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 			// add the corresponding CompEthInterfaceV2 for each ComponentEndpoint created
 			createCompEthInterfacesV2(component, system.EthernetInterfaces)
 			knownCEs[system.UUID] = componentEndpoint.ComponentDescription.ID
-			ceNum++
 
 			// components
 			rowsAffected, err := s.db.InsertComponent(&component)
