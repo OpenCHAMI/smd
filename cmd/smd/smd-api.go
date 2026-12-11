@@ -2855,6 +2855,11 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 		return fmt.Errorf("failed to unmarshal Redfish data: %v", err)
 	}
 
+	// Normalize the ID to ensure it matches the normalized ID used when
+	// inserting the RedfishEndpoint. This prevents foreign key constraint
+	// violations when creating ComponentEndpoints that reference the RedfishEndpoint.
+	root.ID = xnametypes.NormalizeHMSCompID(root.ID)
+
 	s.lg.Printf("Normalizing Redfish URIs to relative paths...")
 
 	for i := range root.Systems {
