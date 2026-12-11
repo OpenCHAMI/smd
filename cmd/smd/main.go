@@ -593,10 +593,10 @@ func (s *SmD) parseCmdLine() {
 	flag.StringVar(&s.dbDSN, "db-dsn", "", "DSN to connect to database")
 	flag.StringVar(&s.httpListen, "http-listen", httpListenDefault,
 		"HTTP server IP + port binding")
-	flag.StringVar(&s.tlsCert, "tls-cert", "/etc/cert.pem",
-		"TLS cert file")
-	flag.StringVar(&s.tlsKey, "tls-key", "/etc/key.pem",
-		"TLS key file")
+	flag.StringVar(&s.tlsCert, "tls-cert", "",
+		"TLS cert file (default: /etc/cert.pem, or SMD_TLS_CERT env var)")
+	flag.StringVar(&s.tlsKey, "tls-key", "",
+		"TLS key file (default: /etc/key.pem, or SMD_TLS_KEY env var)")
 	flag.IntVar(&s.logLevelIn, "log", int(LOG_DEFAULT),
 		"Log level: 0 to 4")
 	flag.StringVar(&s.dbType, "dbtype", "",
@@ -709,6 +709,23 @@ func (s *SmD) parseCmdLine() {
 	if s.authzPolicyDir == "./policy" {
 		if val := os.Getenv(envvar); val != "" {
 			s.authzPolicyDir = val
+		}
+	}
+
+	// Set TLS cert/key defaults from env vars or hardcoded defaults
+	if s.tlsCert == "" {
+		if val := os.Getenv("SMD_TLS_CERT"); val != "" {
+			s.tlsCert = val
+		} else {
+			s.tlsCert = "/etc/cert.pem"
+		}
+	}
+
+	if s.tlsKey == "" {
+		if val := os.Getenv("SMD_TLS_KEY"); val != "" {
+			s.tlsKey = val
+		} else {
+			s.tlsKey = "/etc/key.pem"
 		}
 	}
 
