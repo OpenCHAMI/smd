@@ -122,6 +122,7 @@ type SmD struct {
 	enableDiscovery bool
 	openchami       bool
 	zerolog         bool
+	logFormat       string
 
 	// v2 APIs
 	apiRootV2           string
@@ -616,6 +617,7 @@ func (s *SmD) parseCmdLine() {
 	flag.BoolVar(&s.enableDiscovery, "enable-discovery", enableDiscoveryDefault, "Enable discovery-related subroutines")
 	flag.BoolVar(&s.openchami, "openchami", OPENCHAMI_DEFAULT, "Enabled OpenCHAMI features")
 	flag.BoolVar(&s.zerolog, "zerolog", ZEROLOG_DEFAULT, "Enabled zerolog")
+	flag.StringVar(&s.logFormat, "log-format", "console", "Log format: console or json (or set SMD_LOG_FORMAT)")
 	help := flag.Bool("h", false, "Print help and exit")
 
 	flag.Parse()
@@ -751,6 +753,15 @@ func (s *SmD) parseCmdLine() {
 	s.authzPolicyDir = strings.TrimSpace(s.authzPolicyDir)
 	if s.authzPolicyDir == "" {
 		s.authzPolicyDir = "./policy"
+	}
+
+	if s.logFormat == "" {
+		if val := os.Getenv("SMD_LOG_FORMAT"); val != "" {
+			s.logFormat = strings.ToLower(strings.TrimSpace(val))
+		}
+	}
+	if s.logFormat == "" {
+		s.logFormat = "console"
 	}
 
 	port, err := strconv.ParseInt(s.dbPortStr, 10, 64)
