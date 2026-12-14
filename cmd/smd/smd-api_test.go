@@ -11194,6 +11194,20 @@ func TestExtractSystemIDFromURI(t *testing.T) {
 			expectedNID:   "61",
 			shouldHaveNID: true,
 		},
+		{
+			name:          "numeric system ID (edge case)",
+			uri:           "https://example.com/redfish/v1/Systems/1",
+			expectedID:    "1",
+			expectedNID:   "1",
+			shouldHaveNID: true,
+		},
+		{
+			name:          "multi-digit numeric system ID",
+			uri:           "https://example.com/redfish/v1/Systems/123",
+			expectedID:    "123",
+			expectedNID:   "123",
+			shouldHaveNID: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -11202,7 +11216,7 @@ func TestExtractSystemIDFromURI(t *testing.T) {
 			systemID := path.Base(tt.uri)
 			systemID = xnametypes.NormalizeHMSCompID(systemID)
 
-			// Extract NID from system ID
+			// Extract NID from system ID (same logic as in parseRedfishEndpointDataV2)
 			var nid string
 			hasNID := false
 			if strings.Contains(systemID, "n") {
@@ -11211,6 +11225,10 @@ func TestExtractSystemIDFromURI(t *testing.T) {
 					nid = parts[1]
 					hasNID = true
 				}
+			} else if _, err := strconv.Atoi(systemID); err == nil {
+				// Handle numeric system IDs like "1" or "123"
+				nid = systemID
+				hasNID = true
 			}
 
 			// Verify system ID

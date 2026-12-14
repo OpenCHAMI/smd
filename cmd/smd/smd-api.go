@@ -3078,6 +3078,10 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 					nidStr = parts[1]
 					nid = json.Number(nidStr)
 				}
+			} else if _, err := strconv.Atoi(systemID); err == nil {
+				// Handle URL such as "/redfish/v1/Systems/1"
+				// Assing the systemd ID as NID
+				nid = json.Number(systemID)
 			}
 
 			enabled := true
