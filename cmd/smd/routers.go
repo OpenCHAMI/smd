@@ -1015,11 +1015,17 @@ func (s *SmD) skipProbeLogging(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+
+		var logger zerolog.Logger
+		switch s.logFormat {
+		case "json":
+			logger = zerolog.New(os.Stderr).With().Timestamp().Logger()
+		default: // console
+			logger = zlog.Output(zerolog.ConsoleWriter{Out: os.Stderr})
+		}
 		// Chain both loggers only for non-probe requests (or when LOG_DEBUG is active)
 		middleware.Logger(
-			openchami_logger.OpenCHAMILogger(
-				zlog.Output(zerolog.ConsoleWriter{Out: os.Stderr}),
-			)(next),
+			openchami_logger.OpenCHAMILogger(logger)(next),
 		).ServeHTTP(w, r)
 	})
 }
