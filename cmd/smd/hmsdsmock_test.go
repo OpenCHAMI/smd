@@ -76,6 +76,7 @@ type TestResults struct {
 		Input struct {
 			id string
 		}
+		Calls []string
 		Return struct {
 			id  *base.Component
 			err error
@@ -121,6 +122,10 @@ type TestResults struct {
 		Input struct {
 			c *base.Component
 		}
+		// Calls records every component passed to InsertComponent, in order.
+		// Input only retains the last call, which is insufficient for tests
+		// that need to verify a whole batch of created components.
+		Calls []*base.Component
 		Return struct {
 			rowsAffected int64
 			err          error
@@ -706,6 +711,9 @@ type TestResults struct {
 		Input struct {
 			cep *sm.ComponentEndpoint
 		}
+		// Calls records every ComponentEndpoint passed to UpsertCompEndpoint,
+		// in order. Input only retains the last call.
+		Calls []*sm.ComponentEndpoint
 		Return struct {
 			err error
 		}
@@ -822,6 +830,9 @@ type TestResults struct {
 		Input struct {
 			cei *sm.CompEthInterfaceV2
 		}
+		// Calls records every CompEthInterfaceV2 passed to
+		// InsertCompEthInterface, in order. Input only retains the last call.
+		Calls []*sm.CompEthInterfaceV2
 		Return struct {
 			err error
 		}
@@ -1389,6 +1400,7 @@ func (d *hmsdbtest) GetRFEndpointIDs(f_opts ...hmsds.RedfishEPFiltFunc) ([]strin
 // Get a single component entry by its ID/xname
 func (d *hmsdbtest) GetComponentByID(id string) (*base.Component, error) {
 	d.t.GetComponentByID.Input.id = id
+	d.t.GetComponentByID.Calls = append(d.t.GetComponentByID.Calls, id)
 	return d.t.GetComponentByID.Return.id, d.t.GetComponentByID.Return.err
 }
 
@@ -1431,6 +1443,7 @@ func (d *hmsdbtest) GetComponentByNID(nid string) (*base.Component, error) {
 // Returns the number of affected rows. < 0 means RowsAffected() is not supported.
 func (d *hmsdbtest) InsertComponent(c *base.Component) (int64, error) {
 	d.t.InsertComponent.Input.c = c
+	d.t.InsertComponent.Calls = append(d.t.InsertComponent.Calls, c)
 	return d.t.InsertComponent.Return.rowsAffected, d.t.InsertComponent.Return.err
 }
 
@@ -2027,6 +2040,7 @@ func (d *hmsdbtest) GetCompEndpointsFilter(f *hmsds.CompEPFilter) ([]*sm.Compone
 // Upsert ComponentEndpoint into database, updating it if it exists.
 func (d *hmsdbtest) UpsertCompEndpoint(cep *sm.ComponentEndpoint) error {
 	d.t.UpsertCompEndpoint.Input.cep = cep
+	d.t.UpsertCompEndpoint.Calls = append(d.t.UpsertCompEndpoint.Calls, cep)
 	return d.t.UpsertCompEndpoint.Return.err
 }
 
@@ -2156,6 +2170,7 @@ func (d *hmsdbtest) GetCompEthInterfaceFilter(f_opts ...hmsds.CompEthInterfaceFi
 // No insertion done on err != nil
 func (d *hmsdbtest) InsertCompEthInterface(cei *sm.CompEthInterfaceV2) error {
 	d.t.InsertCompEthInterface.Input.cei = cei
+	d.t.InsertCompEthInterface.Calls = append(d.t.InsertCompEthInterface.Calls, cei)
 	return d.t.InsertCompEthInterface.Return.err
 }
 

@@ -31,7 +31,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path"
 	"reflect"
 	"strconv"
 	"strings"
@@ -11155,95 +11154,340 @@ func TestParseRedfishEndpointDataV2IDNormalization(t *testing.T) {
 	}
 }
 
-// TestExtractSystemIDFromURI tests the logic for extracting and normalizing
-// system IDs from Redfish URIs, which is used in parseRedfishEndpointDataV2
-// to create correct component IDs.
-func TestExtractSystemIDFromURI(t *testing.T) {
-	tests := []struct {
-		name          string
-		uri           string
-		expectedID    string
-		expectedNID   string
-		shouldHaveNID bool
-	}{
-		{
-			name:          "standard node xname in URI",
-			uri:           "https://openchami-test.osc.edu/redfish/v1/Systems/x04c04s01b0n61",
-			expectedID:    "x4c4s1b0n61",
-			expectedNID:   "61",
-			shouldHaveNID: true,
+// rfEndpointPostPayload builds a SchemaVersion 1 (magellan-style) Redfish
+// endpoint payload with the given BMC xname and systems, in the order given.
+func rfEndpointPostPayload(bmcID string, systemURIs []string) string {
+	systems := make([]string, 0, len(systemURIs))
+	for i, uri := range systemURIs {
+		systems = append(systems, fmt.Sprintf(`{
+			"uri": %q,
+			"uuid": "uuid-system-%d",
+			"name": "System%d",
+			"system_type": "Physical",
+			"actions": ["ForceOff", "On"],
+			"power_state": "On",
+			"boot": {"boot_mode": "Bios"},
+			"links": {"chassis": ["/redfish/v1/Chassis/%s"]},
+			"processors": {"@odata.id": "%s/Processors"},
+			"memory": {"@odata.id": "%s/Memory"},
+			"simple_storage": {"@odata.id": "%s/SimpleStorage"},
+			"power": {"power_control": ["%s/Power#/PowerControl/0"]},
+			"ethernet_interfaces": [{
+				"mac": "de:ca:fc:0f:fe:%02d",
+				"ip": "10.7.5.%d",
+				"name": "eth-%d",
+				"description": "Interface %d"
+			}]
+		}`, uri, i, i, bmcID, uri, uri, uri, uri, i, i, i, i))
+	}
+
+	return fmt.Sprintf(`{
+		"ID": %q,
+		"Type": "NodeBMC",
+		"UUID": "5d813234-ad2c-4c96-bf8a-b05fed30b94c",
+		"MACAddr": "c4:5a:b1:b9:12:39",
+		"IPAddress": "10.7.4.13",
+		"SchemaVersion": 1,
+		"Managers": [{
+			"uri": "/redfish/v1/Managers/%s",
+			"uuid": "5d813234-ad2c-4c96-bf8a-b05fed30b94c",
+			"name": %q,
+			"ethernet_interfaces": [],
+			"actions": null,
+			"description": "",
+			"type": "NodeBMC"
+		}],
+		"Systems": [%s]
+	}`, bmcID, bmcID, bmcID, strings.Join(systems, ","))
+}
+
+// TestParseRedfishEndpointDataV2OrderingAndNIDRegression drives the real
+// RedfishEndpoints POST handler (and therefore parseRedfishEndpointDataV2)
+// rather than re-implementing the extraction logic in the test.
+//
+// It verifies that:
+//   - The order systems appear in the payload does not change which
+//     ComponentEndpoints, Components, or EthernetInterface associations are
+//     created (sending n32 before n31 matches sending n31 before n32).
+//   - NIDs are NOT derived from the xname suffix; new components get no NID
+//     from the Redfish parser. Existing components preserve their NID.
+//   - System URIs whose final path segment is not a valid HMS component xname
+//     (e.g. /redfish/v1/Systems/1) are skipped instead of creating a component
+//     with a bogus identity.
+func TestParseRedfishEndpointDataV2OrderingAndNIDRegression(t *testing.T) {
+	// The V2 parser only runs in OpenChami mode; restore the flag afterwards so
+	// other tests are unaffected.
+	prevOpenchami := s.openchami
+	s.openchami = true
+	defer func() { s.openchami = prevOpenchami }()
+
+	const bmcID = "x4c4s1b0"
+
+	// nodeResult captures what the parser persisted for one component.
+	type nodeResult struct {
+		nid      string
+		compType string
+		odataID  string
+		macs     []string
+	}
+
+	// postAndCollect sends the payload through the router and returns the
+	// components the parser created, keyed by component ID.
+	postAndCollect := func(t *testing.T, systemURIs []string) map[string]nodeResult {
+		t.Helper()
+
+		// Reset captured calls so each case only sees its own writes.
+		results.InsertComponent.Calls = nil
+		results.UpsertCompEndpoint.Calls = nil
+		results.InsertCompEthInterface.Calls = nil
+
+		// Configure the mock to succeed on RedfishEndpoint insertion.
+		results.InsertRFEndpoints.Return.err = nil
+
+		payload := rfEndpointPostPayload(bmcID, systemURIs)
+		req := httptest.NewRequest("POST",
+			"https://localhost/hsm/v2/Inventory/RedfishEndpoints",
+			strings.NewReader(payload))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusCreated {
+			t.Fatalf("POST RedfishEndpoints: got status %d, want %d; body: %s",
+				w.Code, http.StatusCreated, w.Body.String())
+		}
+
+		// Index the ComponentEndpoints and EthernetInterfaces by component ID.
+		odataByID := make(map[string]string)
+		for _, cep := range results.UpsertCompEndpoint.Calls {
+			if cep == nil {
+				continue
+			}
+			odataByID[cep.ID] = cep.OdataID
+		}
+
+		macsByID := make(map[string][]string)
+		for _, cei := range results.InsertCompEthInterface.Calls {
+			if cei == nil {
+				continue
+			}
+			macsByID[cei.CompID] = append(macsByID[cei.CompID], cei.MACAddr)
+		}
+
+		// Only collect node components; the manager loop also inserts the
+		// NodeBMC component for the endpoint itself.
+		got := make(map[string]nodeResult)
+		for _, comp := range results.InsertComponent.Calls {
+			if comp == nil || comp.Type != xnametypes.Node.String() {
+				continue
+			}
+			got[comp.ID] = nodeResult{
+				nid:      comp.NID.String(),
+				compType: comp.Type,
+				odataID:  odataByID[comp.ID],
+				macs:     macsByID[comp.ID],
+			}
+		}
+		return got
+	}
+
+	// postAndCollectWithExistingComponent simulates a case where a component
+	// already exists in the database with a specific NID.
+	postAndCollectWithExistingComponent := func(t *testing.T, systemURIs []string, existingNID map[string]string) map[string]nodeResult {
+		t.Helper()
+
+		// Reset captured calls
+		results.InsertComponent.Calls = nil
+		results.UpsertCompEndpoint.Calls = nil
+		results.InsertCompEthInterface.Calls = nil
+		results.GetComponentByID.Calls = nil
+
+		results.GetComponentByID.Return.id = nil
+		results.GetComponentByID.Return.err = nil
+
+		results.InsertRFEndpoints.Return.err = nil
+
+		payload := rfEndpointPostPayload(bmcID, systemURIs)
+		req := httptest.NewRequest("POST",
+			"https://localhost/hsm/v2/Inventory/RedfishEndpoints",
+			strings.NewReader(payload))
+
+		// Configure the mock to return the pre-existing component
+		// For simplicity, assume only one existing component per test
+		if len(systemURIs) > 0 {
+			// Extract system ID from URI
+			systemID := systemURIs[0]
+			if idx := strings.LastIndex(systemID, "/"); idx >= 0 {
+				systemID = systemID[idx+1:]
+			}
+			if nid, ok := existingNID[systemID]; ok {
+				results.GetComponentByID.Return.id = &base.Component{ID: systemID, NID: json.Number(nid)}
+			}
+		}
+
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusCreated {
+			t.Fatalf("POST RedfishEndpoints: got status %d, want %d; body: %s",
+				w.Code, http.StatusCreated, w.Body.String())
+		}
+
+		// Index the ComponentEndpoints and EthernetInterfaces by component ID.
+		odataByID := make(map[string]string)
+		for _, cep := range results.UpsertCompEndpoint.Calls {
+			if cep == nil {
+				continue
+			}
+			odataByID[cep.ID] = cep.OdataID
+		}
+
+		macsByID := make(map[string][]string)
+		for _, cei := range results.InsertCompEthInterface.Calls {
+			if cei == nil {
+				continue
+			}
+			macsByID[cei.CompID] = append(macsByID[cei.CompID], cei.MACAddr)
+		}
+
+		// Only collect node components
+		got := make(map[string]nodeResult)
+		for _, comp := range results.InsertComponent.Calls {
+			if comp == nil || comp.Type != xnametypes.Node.String() {
+				continue
+			}
+			got[comp.ID] = nodeResult{
+				nid:      comp.NID.String(),
+				compType: comp.Type,
+				odataID:  odataByID[comp.ID],
+				macs:     macsByID[comp.ID],
+			}
+		}
+		return got
+	}
+
+	// Both orderings must produce exactly these components, but NIDs should be
+	// empty for new components (not derived from xname suffix).
+	wantNodesNoNID := map[string]nodeResult{
+		"x4c4s1b0n31": {
+			nid:      "", // NID not derived from xname for new components
+			compType: xnametypes.Node.String(),
+			odataID:  "/redfish/v1/Systems/x4c4s1b0n31",
 		},
-		{
-			name:          "different node number",
-			uri:           "https://example.com/redfish/v1/Systems/x0c0s27b0n123",
-			expectedID:    "x0c0s27b0n123", // NormalizeHMSCompID preserves some leading zeros
-			expectedNID:   "123",
-			shouldHaveNID: true,
-		},
-		{
-			name:          "single digit node number",
-			uri:           "https://example.com/redfish/v1/Systems/x01c01s01b0n1",
-			expectedID:    "x1c1s1b0n1",
-			expectedNID:   "1",
-			shouldHaveNID: true,
-		},
-		{
-			name:          "URI with trailing slash",
-			uri:           "https://example.com/redfish/v1/Systems/x04c04s01b0n61/",
-			expectedID:    "x4c4s1b0n61",
-			expectedNID:   "61",
-			shouldHaveNID: true,
-		},
-		{
-			name:          "numeric system ID (edge case)",
-			uri:           "https://example.com/redfish/v1/Systems/1",
-			expectedID:    "1",
-			expectedNID:   "1",
-			shouldHaveNID: true,
-		},
-		{
-			name:          "multi-digit numeric system ID",
-			uri:           "https://example.com/redfish/v1/Systems/123",
-			expectedID:    "123",
-			expectedNID:   "123",
-			shouldHaveNID: true,
+		"x4c4s1b0n32": {
+			nid:      "", // NID not derived from xname for new components
+			compType: xnametypes.Node.String(),
+			odataID:  "/redfish/v1/Systems/x4c4s1b0n32",
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Extract system ID from URI (same logic as in parseRedfishEndpointDataV2)
-			systemID := path.Base(tt.uri)
-			systemID = xnametypes.NormalizeHMSCompID(systemID)
+	assertNodes := func(t *testing.T, got map[string]nodeResult, want map[string]nodeResult) {
+		t.Helper()
 
-			// Extract NID from system ID (same logic as in parseRedfishEndpointDataV2)
-			var nid string
-			hasNID := false
-			if strings.Contains(systemID, "n") {
-				parts := strings.SplitN(systemID, "n", 2)
-				if len(parts) == 2 {
-					nid = parts[1]
-					hasNID = true
-				}
-			} else if _, err := strconv.Atoi(systemID); err == nil {
-				// Handle numeric system IDs like "1" or "123"
-				nid = systemID
-				hasNID = true
+		if len(got) != len(want) {
+			t.Errorf("created %d node components, want %d (got %v)",
+				len(got), len(want), got)
+		}
+		for id, wantNode := range want {
+			gotNode, ok := got[id]
+			if !ok {
+				t.Errorf("component %s was not created", id)
+				continue
 			}
+			if gotNode.nid != wantNode.nid {
+				t.Errorf("component %s: NID = %q, want %q",
+					id, gotNode.nid, wantNode.nid)
+			}
+			if gotNode.compType != wantNode.compType {
+				t.Errorf("component %s: Type = %q, want %q",
+					id, gotNode.compType, wantNode.compType)
+			}
+			if gotNode.odataID != wantNode.odataID {
+				t.Errorf("component %s: ComponentEndpoint OdataID = %q, want %q",
+					id, gotNode.odataID, wantNode.odataID)
+			}
+			// Each system in the payload carries exactly one EthernetInterface,
+			// which must be associated with that system's component.
+			if len(gotNode.macs) != 1 {
+				t.Errorf("component %s: got %d EthernetInterface associations, want 1 (%v)",
+					id, len(gotNode.macs), gotNode.macs)
+			}
+		}
+		for id := range got {
+			if _, ok := want[id]; !ok {
+				t.Errorf("unexpected component %s was created", id)
+			}
+		}
+	}
 
-			// Verify system ID
-			if systemID != tt.expectedID {
-				t.Errorf("Expected system ID '%s', got '%s'", tt.expectedID, systemID)
-			}
-
-			// Verify NID extraction
-			if hasNID != tt.shouldHaveNID {
-				t.Errorf("Expected hasNID=%v, got %v", tt.shouldHaveNID, hasNID)
-			}
-
-			if hasNID && nid != tt.expectedNID {
-				t.Errorf("Expected NID '%s', got '%s'", tt.expectedNID, nid)
-			}
+	// Case 1: n31 listed before n32.
+	t.Run("systems in ascending order", func(t *testing.T) {
+		got := postAndCollect(t, []string{
+			"/redfish/v1/Systems/x4c4s1b0n31",
+			"/redfish/v1/Systems/x4c4s1b0n32",
 		})
-	}
+		assertNodes(t, got, wantNodesNoNID)
+	})
+
+	// Case 2: the same systems reversed must give identical results.
+	t.Run("systems in reversed order", func(t *testing.T) {
+		got := postAndCollect(t, []string{
+			"/redfish/v1/Systems/x4c4s1b0n32",
+			"/redfish/v1/Systems/x4c4s1b0n31",
+		})
+		assertNodes(t, got, wantNodesNoNID)
+	})
+
+	// Case 3: a non-xname system URI is skipped, and skipping it must not
+	// disturb the valid system alongside it.
+	t.Run("non-xname system URI is skipped", func(t *testing.T) {
+		got := postAndCollect(t, []string{
+			"/redfish/v1/Systems/1",
+			"/redfish/v1/Systems/x4c4s1b0n31",
+		})
+
+		assertNodes(t, got, map[string]nodeResult{
+			"x4c4s1b0n31": wantNodesNoNID["x4c4s1b0n31"],
+		})
+
+		// "1" identifies a resource within a BMC, not a component in SMD, so no
+		// component may be created for it under any spelling.
+		for _, bogus := range []string{"1", bmcID + "n1"} {
+			if _, ok := got[bogus]; ok {
+				t.Errorf("component %q was created from non-xname URI /redfish/v1/Systems/1", bogus)
+			}
+		}
+	})
+
+	// Case 4: a non-xname URI on its own creates no node components at all.
+	t.Run("only non-xname system URIs creates no nodes", func(t *testing.T) {
+		got := postAndCollect(t, []string{
+			"/redfish/v1/Systems/1",
+			"/redfish/v1/Systems/Self",
+		})
+
+		if len(got) != 0 {
+			t.Errorf("expected no node components from non-xname URIs, got %v", got)
+		}
+	})
+
+	// Case 5: existing component preserves its NID.
+	t.Run("existing_component_preserves_NID", func(t *testing.T) {
+		got := postAndCollectWithExistingComponent(t, []string{
+			"/redfish/v1/Systems/x4c4s1b0n31",
+		}, map[string]string{
+			"x4c4s1b0n31": "99", // Existing component has NID 99
+		})
+
+		if len(got) != 1 {
+			t.Fatalf("expected 1 node component, got %d (%v)", len(got), got)
+		}
+		node, ok := got["x4c4s1b0n31"]
+		if !ok {
+			t.Fatal("component x4c4s1b0n31 was not created")
+		}
+		if node.nid != "99" {
+			t.Errorf("component x4c4s1b0n31: NID = %q, want %q (preserved existing NID)",
+				node.nid, "99")
+		}
+	})
 }

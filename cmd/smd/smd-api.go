@@ -3069,19 +3069,25 @@ func (s *SmD) parseRedfishEndpointDataV2(w http.ResponseWriter, data []byte, for
 			// Normalize the system ID to match the format used for RedfishEndpoint
 			systemID = xnametypes.NormalizeHMSCompID(systemID)
 
-			// Extract NID from the system ID if it's a node xname (e.g., "x4c4s1b0n61" -> 61)
+			// Validate that the extracted ID is a valid HMS component xname.
+			// Numeric IDs (e.g., "/redfish/v1/Systems/1") are not valid xnames and
+			// cannot be safely used as component IDs across SMD. Skip such systems
+			// with a warning rather than creating components with incorrect identities.
+			if !xnametypes.IsHMSCompIDValid(systemID) {
+				s.Log(LOG_INFO, "Skipping system with invalid xname ID '%s' from URI '%s': not a valid HMS component ID", systemID, system.URI)
+				continue
+			}
+
+			// Look up any existing component to preserve its NID.
+			// NID is a separate identifier from the xname and should not be
+			// derived from the xname suffix or Redfish system ID. If a component
+			// already exists, preserve its NID. For new components, leave NID
+			// unset so it can be assigned via explicit component data or NodeMap.
+			existingComp, err := s.db.GetComponentByID(systemID)
 			var nid json.Number
-			nidStr := ""
-			if strings.Contains(systemID, "n") {
-				parts := strings.SplitN(systemID, "n", 2)
-				if len(parts) == 2 {
-					nidStr = parts[1]
-					nid = json.Number(nidStr)
-				}
-			} else if _, err := strconv.Atoi(systemID); err == nil {
-				// Handle URL such as "/redfish/v1/Systems/1"
-				// Assing the systemd ID as NID
-				nid = json.Number(systemID)
+			if err == nil && existingComp != nil {
+				// Preserve existing NID
+				nid = existingComp.NID
 			}
 
 			enabled := true
