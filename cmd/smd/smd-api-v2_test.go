@@ -158,3 +158,36 @@ func TestParseRedfishEndpointDataV2Managers(t *testing.T) {
 		})
 	}
 }
+
+func TestParseRedfishEndpointDataV2IPoIBEthernetInterface(t *testing.T) {
+	payload := `{"ID": "x804c4s1b61", "FQDN": "x804c4s1b61", "SchemaVersion": 1,
+	  "Systems": [{"uri": "/redfish/v1/Systems/1", "uuid": "65b7316a-2076-497b-8400-41e982f21fce",
+	    "ethernet_interfaces": [
+	      {"name": "ibp22s0", "description": "ibp22s0",
+	       "mac": "20:00:10:86:FE:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0",
+	       "ip": "10.22.124.13"}]}]}`
+	results.InsertComponent.Return.err = nil
+	results.InsertCompEthInterface.Return.err = nil
+	results.InsertCompEthInterface.Input.cei = nil
+	results.UpsertCompEndpoint.Return.err = nil
+	w := httptest.NewRecorder()
+	if err := s.parseRedfishEndpointDataV2(w, []byte(payload), false); err != nil {
+		t.Fatal(err)
+	}
+	if w.Body.Len() != 0 {
+		t.Errorf("unexpected error response: %s", w.Body.String())
+	}
+	cei := results.InsertCompEthInterface.Input.cei
+	if cei == nil {
+		t.Fatal("expected InsertCompEthInterface to be called")
+	}
+	if want := "20001086fe80000000000000a088c2030004e0f0"; cei.ID != want {
+		t.Errorf("expected ID %s, got %s", want, cei.ID)
+	}
+	if want := "20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0"; cei.MACAddr != want {
+		t.Errorf("expected MACAddr %s, got %s", want, cei.MACAddr)
+	}
+	if want := "x804c4s1b61n0"; cei.CompID != want {
+		t.Errorf("expected CompID %s, got %s", want, cei.CompID)
+	}
+}
