@@ -22,13 +22,16 @@
 package rf
 
 import (
+	"bytes"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"unicode"
 )
@@ -60,49 +63,64 @@ func IsUnmarshalTypeError(err error) bool {
 	}
 }
 
-// Given a valid MAC in 12-byte hex format (with/without ":"), return a
+// Supported link-layer hardware address lengths, in bytes:
+//
+//	6  - EUI-48, standard Ethernet MAC
+//	8  - EUI-64
+//	20 - IP-over-InfiniBand (IPoIB) hardware address
+var validMACByteLengths = map[int]bool{6: true, 8: true, 20: true}
+
+var errMACInvalidLength = errors.New("MAC string has invalid length")
+
+func parseMAC(mac string) ([]byte, error) {
+	macStripped := strings.NewReplacer(":", "", "-", "", ".", "").
+		Replace(strings.TrimSpace(mac))
+	if len(macStripped)%2 != 0 || !validMACByteLengths[len(macStripped)/2] {
+		return nil, errMACInvalidLength
+	}
+	return hex.DecodeString(macStripped)
+}
+
+func formatMAC(b []byte, separator string, upper bool) string {
+	parts := make([]string, len(b))
+	for i, v := range b {
+		parts[i] = fmt.Sprintf("%02x", v)
+	}
+	finalVal := strings.Join(parts, separator)
+	if upper {
+		finalVal = strings.ToUpper(finalVal)
+	}
+	return finalVal
+}
+
+// Given a valid MAC (6, 8 or 20 bytes, with/without ":" or "-"), return a
 // MAC address that is the original value plus offset, which can be
 // negative.
 //
 // Returns: New MAC string in ":" hex format (keeping upper/lowercase unless
-//          case is mixed, then defaulting to lower) and err == nil
-//       OR Empty-String/Non-NIL-error if MAC string is invalid/bad-format
-//          or would over/underflow.
+//
+//	   case is mixed, then defaulting to lower) and err == nil
+//	OR Empty-String/Non-NIL-error if MAC string is invalid/bad-format
+//	   or would over/underflow.
 func GetOffsetMACString(mac string, offset int64) (string, error) {
 	separator := ":"
-	macStripped := strings.Replace(mac, ":", "", 5)
-	if mac == macStripped {
-		macStripped = strings.Replace(mac, "-", "", 5)
-		if mac != macStripped {
-			separator = "-"
-		}
+	if !strings.Contains(mac, ":") && strings.Contains(mac, "-") {
+		separator = "-"
 	}
-	if len(macStripped) != 12 {
-		err := fmt.Errorf("MAC string has invalid length")
-		return "", err
-	}
-	val48, err := strconv.ParseInt(macStripped, 16, 64)
+	macBytes, err := parseMAC(mac)
 	if err != nil {
 		return "", err
 	}
-	newVal48 := val48 + offset
-	if newVal48 < 0 || newVal48 > 0xffffffffffff {
-		err := fmt.Errorf("MAC string would overflow")
-		return "", err
+	val := new(big.Int).SetBytes(macBytes)
+	val.Add(val, big.NewInt(offset))
+	if val.Sign() < 0 || val.BitLen() > 8*len(macBytes) {
+		return "", fmt.Errorf("MAC string would overflow")
 	}
-	if strings.ToUpper(mac) == mac {
-		macStripped = fmt.Sprintf("%012X", newVal48)
-	} else {
-		macStripped = fmt.Sprintf("%012x", newVal48)
-	}
-	finalVal := macStripped[0:2]
-	for i := 2; i < 12; i += 2 {
-		finalVal = finalVal + separator + macStripped[i:(i+2)]
-	}
-	return finalVal, err
+	return formatMAC(val.FillBytes(make([]byte, len(macBytes))), separator,
+		strings.ToUpper(mac) == mac), nil
 }
 
-// Normalize the MAC string to be lower case, ":"-separated 6-hex-byte format.
+// Normalize the MAC string to be lower case, ":"-separated hex-byte format.
 // If the MAC does not seem to be valid (strange separator, wrong length, etc.)
 // return the EMPTY string
 func NormalizeMACIfValid(mac string) string {
@@ -113,7 +131,7 @@ func NormalizeMACIfValid(mac string) string {
 	return normMAC
 }
 
-// Normalize the MAC string to be lower case, ":"-separated 6-hex-byte format.
+// Normalize the MAC string to be lower case, ":"-separated hex-byte format.
 // If the MAC does not seem to be valid (strange separator, wrong length, etc.)
 // return the ORIGINAL string
 func NormalizeMAC(mac string) string {
@@ -124,63 +142,38 @@ func NormalizeMAC(mac string) string {
 	return normMAC
 }
 
-// Normalize the MAC string to be lower case, ":"-separated 6-hex-byte format.
+// Normalize the MAC string to be lower case, ":"-separated hex-byte format.
+// 6-byte (EUI-48), 8-byte (EUI-64) and 20-byte (IPoIB) addresses are accepted.
 // If the MAC does not seem to be valid (strange separator, wrong length, etc.)
 // return the EMPTY string AND set err != nil
 func NormalizeVerifyMAC(mac string) (string, error) {
-	macLower := strings.ToLower(mac)
-	macStripped := strings.Replace(macLower, "-", "", 5)
-	macStripped = strings.Replace(macStripped, ":", "", 5)
-	macStripped = strings.Replace(macStripped, ".", "", 5)
-	macStripped = strings.TrimSpace(macStripped)
-	if len(macStripped) != 12 {
-		err := fmt.Errorf("MAC string has invalid length")
-		return "", err
-	}
-	val48, err := strconv.ParseInt(macStripped, 16, 64)
+	macBytes, err := parseMAC(mac)
 	if err != nil {
 		return "", err
 	}
-	macStripped = fmt.Sprintf("%012x", val48)
-	finalVal := macStripped[0:2]
-	for i := 2; i < 12; i += 2 {
-		finalVal = finalVal + ":" + macStripped[i:(i+2)]
-	}
-	return finalVal, err
+	return formatMAC(macBytes, ":", false), nil
 }
 
 // Normalize and compare two MAC strings and report -1 if mac1 is lower,
-// 1 if mac1 is higher, and 0 if they match.
+// 1 if mac1 is higher, and 0 if they match.  Both MACs must have the same
+// length.
 func MACCompare(mac1, mac2 string) (int, error) {
-	macStripped1 := strings.Replace(mac1, ":", "", 5)
-	macStripped1 = strings.Replace(macStripped1, "-", "", 5)
-	macStripped1 = strings.Replace(macStripped1, ".", "", 5)
-	if len(macStripped1) != 12 {
-		err := fmt.Errorf("MAC1 string has invalid length")
+	macBytes1, err := parseMAC(mac1)
+	if errors.Is(err, errMACInvalidLength) {
+		return -1, fmt.Errorf("MAC1 string has invalid length")
+	} else if err != nil {
 		return -1, err
 	}
-	macStripped2 := strings.Replace(mac2, ":", "", 5)
-	macStripped2 = strings.Replace(macStripped2, "-", "", 5)
-	macStripped2 = strings.Replace(macStripped2, ".", "", 5)
-	if len(macStripped2) != 12 {
-		err := fmt.Errorf("MAC2 string has invalid length")
+	macBytes2, err := parseMAC(mac2)
+	if errors.Is(err, errMACInvalidLength) {
+		return -1, fmt.Errorf("MAC2 string has invalid length")
+	} else if err != nil {
 		return -1, err
 	}
-	val1, err := strconv.ParseInt(macStripped1, 16, 64)
-	if err != nil {
-		return -1, err
+	if len(macBytes1) != len(macBytes2) {
+		return -1, fmt.Errorf("MAC strings have different lengths")
 	}
-	val2, err := strconv.ParseInt(macStripped2, 16, 64)
-	if err != nil {
-		return -1, err
-	}
-	if val1 < val2 {
-		return -1, nil
-	} else if val1 > val2 {
-		return 1, nil
-	}
-	// equal
-	return 0, nil
+	return bytes.Compare(macBytes1, macBytes2), nil
 }
 
 //

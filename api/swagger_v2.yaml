@@ -6687,8 +6687,9 @@ definitions:
           If the component e.g. a ComputerSystem/Node has a MAC on the
           management network, i.e. corresponding to the FQDN field's
           Ethernet interface, this field will be present.  Not the HSN
-          MAC.  Represented as the standard colon-separated 6 byte hex string.
-        pattern: '^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$'
+          MAC.  Represented as the standard colon-separated 6 byte hex string
+          (8 and 20 byte, e.g. IPoIB, addresses are also accepted).
+        pattern: '^([0-9A-Fa-f]{2}[:-]){5}(([0-9A-Fa-f]{2}[:-]){2}|([0-9A-Fa-f]{2}[:-]){14})?([0-9A-Fa-f]{2})$'
         type: string
         example: ae:12:ce:7a:aa:99
       UUID:
@@ -9785,9 +9786,9 @@ definitions:
           management network, i.e. corresponding to the FQDN field's
           Ethernet interface where the root service is running.
           Not the HSN MAC.
-          This is a MAC address in the standard colon-separated 12 byte hex
-          format.
-        pattern: '^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$'
+          This is a MAC address in the standard colon-separated 6 byte hex
+          format (8 and 20 byte, e.g. IPoIB, addresses are also accepted).
+        pattern: '^([0-9A-Fa-f]{2}[:-]){5}(([0-9A-Fa-f]{2}[:-]){2}|([0-9A-Fa-f]{2}[:-]){14})?([0-9A-Fa-f]{2})$'
         type: string
         example: ae:12:e2:ff:89:9d
       IPAddress:
@@ -10013,7 +10014,8 @@ definitions:
         type: string
       MACAddress:
         description: >-
-          The MAC address of this component Ethernet interface
+          The MAC address of this component Ethernet interface.
+          6, 8 and 20 byte (e.g. IPoIB) addresses are supported.
         type: string
       IPAddresses:
         description: >-
@@ -11659,7 +11661,7 @@ definitions:
           The Redfish 'MacAddress' field for the interface.  This should
           normally be set but is not necessarily the same as the MacAddr of
           the ComponentEndpoint (as there may be multiple interfaces).
-        pattern: '^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$'
+        pattern: '^([0-9A-Fa-f]{2}[:-]){5}(([0-9A-Fa-f]{2}[:-]){2}|([0-9A-Fa-f]{2}[:-]){14})?([0-9A-Fa-f]{2})$'
         type: string
         example: ae:12:ce:7a:aa:99
       PermanentMACAddress:
@@ -11667,7 +11669,7 @@ definitions:
           The Redfish 'PermanentMacAddress' field for the interface. This may
           or may not be set and is not necessarily the same as the MacAddr
           of the ComponentEndpoint (as there may be multiple interfaces).
-        pattern: '^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$'
+        pattern: '^([0-9A-Fa-f]{2}[:-]){5}(([0-9A-Fa-f]{2}[:-]){2}|([0-9A-Fa-f]{2}[:-]){14})?([0-9A-Fa-f]{2})$'
         type: string
         example: ae:12:ce:7a:aa:99
     type: object

@@ -7164,6 +7164,21 @@ func TestDoCompEthInterfacePostV2(t *testing.T) {
 		expectedCEI:  nil,
 		expectedResp: json.RawMessage(`{"type":"about:blank","title":"Bad Request","detail":"Invalid CompEthInterface IP Address","status":400}` + "\n"),
 		expectError:  true,
+	}, {
+		reqType:      "POST",
+		reqURI:       "https://localhost/hsm/v2/Inventory/EthernetInterfaces",
+		reqBody:      json.RawMessage(`{"description":"ibp22s0","macaddress":"20:00:10:86:FE:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0","IPAddresses":[{"ipaddress":"10.22.124.13"}]}`),
+		hmsdsRespErr: nil,
+		expectedCEI: &sm.CompEthInterfaceV2{
+			ID:      "20001086fe80000000000000a088c2030004e0f0",
+			Desc:    "ibp22s0",
+			MACAddr: "20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0",
+			IPAddrs: []sm.IPAddressMapping{
+				{IPAddr: "10.22.124.13"},
+			},
+		},
+		expectedResp: json.RawMessage(`{"URI":"/hsm/v2/Inventory/EthernetInterfaces/20001086fe80000000000000a088c2030004e0f0"}` + "\n"),
+		expectError:  false,
 	}}
 
 	for i, test := range tests {

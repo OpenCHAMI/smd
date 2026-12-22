@@ -136,6 +136,18 @@ func TestNewCompEthInterfaceV2(t *testing.T) {
 		compID:      "x0003000c0s26b0",
 		expectedOut: nil,
 		expectedErr: ErrCompEthInterfaceBadIPAddress,
+	}, { // Test 5 - 20-byte IPoIB MAC address (issue #157)
+		macAddr: "20:00:10:86:FE:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0",
+		ipAddrs: []IPAddressMapping{{IPAddr: "10.22.124.13"}},
+		compID:  "x804c4s1b61n61",
+		expectedOut: &CompEthInterfaceV2{
+			ID:      "20001086fe80000000000000a088c2030004e0f0",
+			MACAddr: "20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0",
+			IPAddrs: []IPAddressMapping{{IPAddr: "10.22.124.13"}},
+			CompID:  "x804c4s1b61n61",
+			Type:    xnametypes.Node.String(),
+		},
+		expectedErr: nil,
 	}}
 	for i, test := range tests {
 		out, err := NewCompEthInterfaceV2(test.desc, test.macAddr, test.compID, test.ipAddrs)

@@ -30,8 +30,9 @@ import (
 // inMAC: value to modify
 // offset: int offset to use
 // expMAC: expected result
-//         expMAC == "" implies err != nil
-//         expMAC != "" implies err = nil
+//
+//	expMAC == "" implies err != nil
+//	expMAC != "" implies err = nil
 type getOffsetTest struct {
 	inMAC  string
 	offset int64
@@ -79,6 +80,18 @@ var getOffsetMACStringTests = []getOffsetTest{
 	{"0000bf012e7faa", -1, ""},
 	{"00:00:00:00:00:00", -1, ""},
 	{"ff:ff:ff:ff:ff:ff", 1, ""},
+	// EUI-64
+	{"02:00:00:ff:fe:00:00:01", -2, "02:00:00:ff:fd:ff:ff:ff"},
+	{"02-00-00-ff-fe-00-00-01", 255, "02-00-00-ff-fe-00-01-00"},
+	{"ff:ff:ff:ff:ff:ff:ff:ff", 1, ""},
+	// 20-byte IPoIB
+	{"20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0", 1,
+		"20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f1"},
+	{"20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0", -0xf1,
+		"20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:df:ff"},
+	{"20001086fe8000000000000000a088c2030004e0f0", 0, ""},
+	{"00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00", -1, ""},
+	{"ff:ff:ff:ff:ff:ff:ff:ff:ff:ff:ff:ff:ff:ff:ff:ff:ff:ff:ff:ff", 1, ""},
 }
 
 // We also use this for MACCompare (just the first value)
@@ -99,6 +112,27 @@ var getNormalizeVerifyMACTests = []getOffsetTest{
 	{"00-00-00-00-00-00", 0, "00:00:00:00:00:00"},
 	{"a4:bf:01:2e:7f:aaa", 0, ""},
 	{"a4-bf-01-2e-7f-aa-af", 0, ""},
+	{"zz:bf:01:2e:7f:aa", 0, ""},
+	// EUI-64
+	{"02:00:00:FF:FE:00:00:01", 0, "02:00:00:ff:fe:00:00:01"},
+	{"020000fffe000001", 0, "02:00:00:ff:fe:00:00:01"},
+	// 20-byte IPoIB (issue #157)
+	{"20:00:10:86:FE:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0", 0,
+		"20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0"},
+	{"20-00-10-86-fe-80-00-00-00-00-00-00-a0-88-c2-03-00-04-e0-f0", 0,
+		"20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0"},
+	{"20001086fe80000000000000a088c2030004e0f0", 0,
+		"20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0"},
+	{"20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0", 0, ""},
+	{"20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0:01", 0, ""},
+}
+
+func TestMACCompareMismatchedLengths(t *testing.T) {
+	_, err := MACCompare("a4:bf:01:2e:7f:aa",
+		"20:00:10:86:fe:80:00:00:00:00:00:00:a0:88:c2:03:00:04:e0:f0")
+	if err == nil {
+		t.Errorf("FAIL: expected error comparing MACs of different lengths")
+	}
 }
 
 func TestGetOffsetMACString(t *testing.T) {
